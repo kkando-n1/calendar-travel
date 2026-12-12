@@ -114,8 +114,10 @@
     if (item.from && item.direction === 'after') ev.location = locOf(item.from, item.fromPlace);
     if (opts.colorId) ev.colorId = opts.colorId;
     // 「ゲストも一緒」：本番のゲストを移動の予定にも招待する（会議室などの設備は除く。自分は出席にしておく）
+    // guestEmails があれば、その中で選ばれた人だけ（自分は常に入れる）。無ければ全員（前の版で決めた内容との互換）
     if (item.withGuests) {
-      const guests = (parent.attendees || []).filter((a) => !a.resource && a.email);
+      const pick = Array.isArray(item.guestEmails) ? new Set(item.guestEmails.map((e) => String(e).toLowerCase())) : null;
+      const guests = (parent.attendees || []).filter((a) => !a.resource && a.email && (a.self || !pick || pick.has(a.email.toLowerCase())));
       if (guests.some((a) => !a.self)) ev.attendees = guests.map((a) => (a.self ? { email: a.email, responseStatus: 'accepted' } : { email: a.email }));
     }
     // 本番を非公開にしていたら、移動も非公開にする（行き先と件名が共有相手に見えないように）

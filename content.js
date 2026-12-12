@@ -179,6 +179,25 @@
     };
   }
 
+  // Googleの編集画面のゲスト一覧（#xGstLst の中の data-email。名前は aria-label の先頭。2026-12-12 に実画面で確認）
+  // 自分は候補に出さない（移動の予定には常に入る）。自分は API の self と、右上のアカウント表示で見分ける
+  function readGoogleGuests(state) {
+    const me = new Set((state?.parent?.attendees || []).filter((a) => a.self).map((a) => a.email.toLowerCase()));
+    const acct = /\(([^()\s]+@[^()\s]+)\)/.exec(document.querySelector('#gb [aria-label*="@"]')?.getAttribute('aria-label') || '');
+    if (acct) me.add(acct[1].toLowerCase());
+    const seen = new Set();
+    const out = [];
+    for (const el of document.querySelectorAll('#xGstLst [role="treeitem"][data-email]')) {
+      const email = el.getAttribute('data-email') || '';
+      const key = email.toLowerCase();
+      if (!email.includes('@') || seen.has(key) || me.has(key) || /@resource\.calendar\.google\.com$/i.test(email)) continue;
+      seen.add(key);
+      const name = (el.getAttribute('aria-label') || '').split(',')[0].trim();
+      out.push({ email, name: name && name !== email ? name : '' });
+    }
+    return out;
+  }
+
   function ensureEditBox() {
     const anchorEl = document.getElementById('xGstCan');
     if (!anchorEl) return;
@@ -195,7 +214,13 @@
       <button class="set" type="button">移動を設定する</button>
       <div class="note">ここで決めた移動は、Googleの「保存」で予定が保存された後に登録されます。</div></div>`;
     r.querySelector('.set').addEventListener('click', openDeferred);
-    r.querySelector('.shift input').addEventListener('change', (e) => { edit.shift = e.target.checked; });
+    // Googleの編集画面はクリックの既定動作を取り消すので、チェックの切り替えは自分で行う
+    r.querySelector('.shift').addEventListener('click', (e) => {
+      e.preventDefault();
+      edit.shift = !edit.shift;
+      // 取り消されたクリックの後はブラウザがチェックを元に戻すので、その後で合わせる
+      setTimeout(() => { r.querySelector('.shift input').checked = edit.shift; });
+    });
     loadEditBox(edit);
   }
 
@@ -225,7 +250,7 @@
     }
     if (edit !== state) return;
     drawEditBox();
-    // 「予定と移動を作成」「移動も設定」から来た時は、移動のパネルを自動で開く（30秒以内の目印だけ）
+    // 小さな作成画面の「移動も設定」から来た時は、移動のパネルを自動で開く（本番は入力済み。30秒以内の目印だけ）
     const at = Number(sessionStorage.getItem(AUTO_KEY) || 0);
     if (at && Date.now() - at < 30000 && !state.isTravel) {
       sessionStorage.removeItem(AUTO_KEY);
@@ -247,7 +272,8 @@
     for (const ev of edit.linked) rows.push(h('div', {}, `紐付いた移動：${hmTz(new Date(ev.start.dateTime))}〜${hmTz(new Date(ev.end.dateTime))}　${ev.summary}`));
     if (edit.pending?.length) {
       for (const it of edit.pending) {
-        rows.push(h('div', { class: 'pend' }, `保存すると登録：${it.direction === 'before' ? '行き' : '帰り'}　${T.fmtDur(it.minutes)}　${T.buildTitle(it, titleFormat)}`));
+        const who = it.withGuests && it.guestEmails?.length ? `　ゲスト${it.guestEmails.length}人も招待` : '';
+        rows.push(h('div', { class: 'pend' }, `保存すると登録：${it.direction === 'before' ? '行き' : '帰り'}　${T.fmtDur(it.minutes)}　${T.buildTitle(it, titleFormat)}${who}`));
       }
     } else if (!edit.linked.length && !edit.isTravel && !edit.error) {
       rows.push(h('div', { class: 'muted' }, 'まだ移動は付いていません。'));
@@ -281,6 +307,7 @@
     const parentLike = { ...built.event, summary: f.summary, location: f.location, id: state.parent?.id };
     renderForm(parentLike, state.parent ? state.linked : [], store.prefs || {}, store.places || [], store.savedPlaces || T.DEFAULT_SAVED_PLACES, {
       deferred: true,
+      guests: readGoogleGuests(state),
       initial: state.pendingSt && (() => {
         const st = structuredClone(state.pendingSt);
         if (st.before.to === (state.decidedLoc || '')) st.before.to = f.location;
@@ -447,11 +474,10 @@
     more.click();
   }
 
-  // 「予定と移動を作成」：Googleの新規作成の編集画面を開き、移動のパネルも開く
-  // （本番の予定は、ゲスト・Meet・会議室・説明・公開設定まで、Googleの画面のまま使える）
+  // 「予定と移動を作成」：Googleの新規作成の編集画面を開く。移動のパネルはここでは開かない
+  // （先に本番の予定を入れてもらい、右の列の「移動を設定する」から開く。2026-12-12 神門の希望）
   function openNew() {
     if (document.documentElement.dataset.calTravelTest) return openNewPanel(); // テストページでは自前のパネル
-    sessionStorage.setItem(AUTO_KEY, String(Date.now()));
     const acct = (/^\/calendar(\/[ub]\/\d+)/.exec(location.pathname) || [])[1] || '';
     location.href = `https://calendar.google.com/calendar${acct}/r/eventedit`;
   }
@@ -703,12 +729,49 @@
       subLine.textContent = `${isNew ? '作成済み：' : ''}${parent.summary || '（無題）'}　${hm(a)}〜${hm(b)}${parent.location ? `　${parent.location}` : ''}`;
     }
 
-    // 移動する人：自分だけ／ゲストも一緒（ゲストも一緒なら、本番のゲストを移動の予定にも招待する）
-    const guestCount = (parent?.attendees || []).filter((a) => !a.resource && !a.self).length;
-    const showGuestRow = opts.deferred || guestCount > 0;
+    // 移動する人：自分だけ／ゲストも一緒。ゲストも一緒なら、本番のゲストの中から一緒に移動する人にチェックを入れる
+    // （チェックした人だけを移動の予定に招待する。招待メールが飛ぶので最初は誰にもチェックしない。自分は常に入る）
+    const guestList = opts.guests || (parent?.attendees || [])
+      .filter((a) => a.email && !a.resource && !a.self)
+      .map((a) => ({ email: a.email, name: a.displayName || '' }));
+    const guestOn = new Set((st.guestOn || []).map((e) => e.toLowerCase()));
+    const pickedGuests = () => guestList.filter((g) => guestOn.has(g.email.toLowerCase())).map((g) => g.email);
+    const showGuestRow = opts.deferred || guestList.length > 0;
+    const guestBox = h('div', { class: 'guests' });
+    function drawGuests() {
+      guestBox.hidden = !st.withGuests;
+      if (!st.withGuests) return;
+      if (!guestList.length) {
+        guestBox.replaceChildren(h('div', { class: 'note' }, 'まだゲストがいません。Googleの画面でゲストを追加してから、もう一度ここを開くと選べます。'));
+        return;
+      }
+      const n = pickedGuests().length;
+      const all = n === guestList.length;
+      const setAll = () => {
+        for (const g of guestList) all ? guestOn.delete(g.email.toLowerCase()) : guestOn.add(g.email.toLowerCase());
+        st.guestOn = [...guestOn];
+        drawGuests();
+      };
+      guestBox.replaceChildren(
+        h('div', { class: 'ghead' },
+          h('span', { class: 'note' }, n ? `一緒に移動する人：${n}／${guestList.length}人` : '一緒に移動する人にチェックを入れてください（誰もいなければ自分だけ）'),
+          h('button', { class: 'gall', type: 'button', onclick: setAll }, all ? '全員を外す' : '全員を選ぶ')),
+        // Googleの編集画面はクリックの既定動作を取り消すので、チェックの切り替えは自分で行う（2026-12-12 実画面で確認）
+        ...guestList.map((g, i) => h('label', { class: 'guest', onclick: (e) => {
+          e.preventDefault();
+          const k = g.email.toLowerCase();
+          if (guestOn.has(k)) guestOn.delete(k); else guestOn.add(k);
+          st.guestOn = [...guestOn];
+          drawGuests();
+          guestBox.querySelectorAll('.guest input')[i]?.focus();
+        } },
+          h('input', { type: 'checkbox', checked: guestOn.has(g.email.toLowerCase()) }),
+          h('span', { class: 'gname' }, g.name || g.email),
+          g.name ? h('span', { class: 'gmail' }, g.email) : null)));
+    }
     const guestChips = chips(['me', 'guests'], st.withGuests ? 'guests' : 'me',
-      (v) => (v === 'me' ? '自分だけ' : opts.deferred ? 'ゲストも一緒' : `ゲストも一緒（${guestCount}人）`),
-      (v) => { st.withGuests = v === 'guests'; update(); });
+      (v) => (v === 'me' ? '自分だけ' : 'ゲストも一緒'),
+      (v) => { st.withGuests = v === 'guests'; drawGuests(); update(); });
     const dirChips = chips(['before', 'after', 'both'], st.dir, (d) => ({ before: '前だけ', after: '後だけ', both: '前後両方' }[d]), (v) => { st.dir = v; update(); });
     const memo = h('input', { class: 'place wide', value: st.memo, placeholder: 'メモ（任意・両方の予定に入ります）', oninput: (e) => { st.memo = e.target.value.trim(); } });
     const status = h('div', { class: 'status', 'aria-live': 'polite' });
@@ -784,7 +847,7 @@
       if (saving) return;
       if (opts.deferred) {
         const items = activeDirs().map((dir) => ({
-          direction: dir, ...st[dir], memo: st.memo, withGuests: st.withGuests,
+          direction: dir, ...st[dir], memo: st.memo, withGuests: st.withGuests, ...(st.withGuests ? { guestEmails: pickedGuests() } : {}),
           fromPlace: findSaved(st[dir].from), toPlace: findSaved(st[dir].to),
         }));
         opts.onDecide(items, structuredClone(st));
@@ -798,7 +861,7 @@
       cancel.disabled = true;
       status.textContent = '登録中…（終わるまで閉じられません。最長20秒ほどかかります）';
       const items = activeDirs().map((dir) => ({
-        direction: dir, ...st[dir], memo: st.memo, withGuests: st.withGuests,
+        direction: dir, ...st[dir], memo: st.memo, withGuests: st.withGuests, ...(st.withGuests ? { guestEmails: pickedGuests() } : {}),
         fromPlace: findSaved(st[dir].from), toPlace: findSaved(st[dir].to),
       }));
       const wasNew = !parent;
@@ -877,14 +940,15 @@
         isNew ? mainBox : subLine,
         linkedBox,
         h('div', { class: 'row' }, h('span', { class: 'lb' }, '入れる所'), dirChips),
-        showGuestRow && h('div', { class: 'row' }, h('span', { class: 'lb' }, '移動する人'), h('div', { class: 'grow' }, guestChips,
-          h('div', { class: 'note' }, 'ゲストも一緒なら、本番のゲストを移動の予定にも招待します（招待メールが届きます）。会議室は招待しません。'))),
+        showGuestRow && h('div', { class: 'row' }, h('span', { class: 'lb' }, '移動する人'), h('div', { class: 'grow' }, guestChips, guestBox,
+          h('div', { class: 'note' }, 'チェックした人を移動の予定にも招待します（招待メールが届きます）。会議室は招待しません。'))),
         section('before'),
         section('after'),
         h('div', { class: 'row' }, h('span', { class: 'lb' }, 'メモ'), memo),
         h('div', { class: 'actions' }, status, cancel, submit)
       )
     );
+    drawGuests();
     drawLinked();
     update();
     if (titleIn) titleIn.focus();
@@ -919,6 +983,17 @@ svg{width:20px;height:20px;fill:currentColor;flex:0 0 auto}
 .chip:hover{background:#f2f2f2}
 .chip.on{background:#c2e7ff;border-color:#c2e7ff;color:#001d35}
 .chip.ghost{border-style:dashed}
+.guests{margin-top:8px;display:flex;flex-direction:column;gap:2px}
+.ghead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.ghead .note{margin:0}
+.gall{height:32px;padding:0 12px;border:none;border-radius:16px;background:none;color:#0b57d0;font-size:14px;font-weight:500;cursor:pointer;flex:none}
+.gall:hover{background:#0b57d014}
+.guests>.note{margin:0 0 4px}
+.guest{display:flex;align-items:center;gap:12px;min-height:40px;padding:0 8px;border-radius:8px;cursor:pointer;font-size:14px;color:#1f1f1f}
+.guest:hover{background:#f2f2f2}
+.guest input{width:18px;height:18px;margin:0 3px;accent-color:#0b57d0;flex:none}
+.gname{font-weight:500}
+.gmail{color:#444746;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .saved{margin-top:8px}
 .custom{display:inline-flex;align-items:center;gap:6px;margin-top:8px;color:#444746;font-size:14px}
 .num{width:72px;height:36px;padding:0 10px;border:none;border-bottom:1px solid #747775;border-radius:4px 4px 0 0;background:#e9eef6;font-size:14px;color:#1f1f1f}

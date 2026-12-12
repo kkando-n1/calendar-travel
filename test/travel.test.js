@@ -146,5 +146,10 @@ const evG = T.buildEvent(withG, { direction: 'before', minutes: 10, mode: '自�
 assert.deepStrictEqual(evG.attendees, [{ email: 'me@example.com', responseStatus: 'accepted' }, { email: 'a@example.com' }]);
 assert.strictEqual(T.buildEvent(withG, { direction: 'before', minutes: 10, mode: '自転車' }).attendees, undefined);
 assert.strictEqual(T.buildEvent({ ...parent, attendees: [{ email: 'me@example.com', self: true }] }, { direction: 'before', minutes: 10, mode: '自転車', withGuests: true }).attendees, undefined, '自分しかいなければ招待しない');
+// 一緒に移動する人を選んだ時：選ばれた人と自分だけ。誰も選ばなければ招待しない
+const withG2 = { ...withG, attendees: [...withG.attendees, { email: 'B@other.example' }] };
+assert.deepStrictEqual(T.buildEvent(withG2, { direction: 'before', minutes: 10, mode: '自転車', withGuests: true, guestEmails: ['b@other.example'] }).attendees,
+  [{ email: 'me@example.com', responseStatus: 'accepted' }, { email: 'B@other.example' }], '選んだ人だけ（大文字小文字は区別しない）');
+assert.strictEqual(T.buildEvent(withG2, { direction: 'before', minutes: 10, mode: '自転車', withGuests: true, guestEmails: [] }).attendees, undefined, '誰も選ばなければ招待しない');
 
 console.log('all tests passed');
