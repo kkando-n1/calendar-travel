@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>カレンダー移動時間 — 設定</title>
+<style>
+  /* Googleカレンダーの設定画面（Material 3）に揃える */
+  body{font-family:"Google Sans","Google Sans Text",Roboto,"Noto Sans JP","Hiragino Sans",sans-serif;max-width:720px;margin:32px auto;padding:0 24px;color:#1f1f1f;line-height:20px;font-size:14px;background:#fff}
+  h1{font-size:22px;line-height:28px;font-weight:400;margin:0 0 8px}
+  h2{font-size:16px;line-height:24px;font-weight:500;margin:32px 0 8px;padding-top:24px;border-top:1px solid #e1e3e1}
+  p,li{color:#444746}
+  a{color:#0b57d0}
+  .uri{display:inline-block;margin:4px 0;background:#f0f4f9;padding:4px 8px;border-radius:4px;font-size:13px;user-select:all;color:#1f1f1f}
+  label{display:block;color:#444746;margin-top:16px}
+  input,select{box-sizing:border-box;width:100%;height:40px;margin-top:4px;padding:0 12px;border:none;border-bottom:1px solid #747775;border-radius:4px 4px 0 0;background:#e9eef6;font-size:14px;color:#1f1f1f;font-family:inherit}
+  input:focus,select:focus{outline:none;border-bottom:2px solid #0b57d0}
+  button{height:40px;padding:0 24px;border-radius:20px;border:none;background:#0b57d0;color:#fff;font-weight:500;font-size:14px;cursor:pointer;margin-top:16px;font-family:inherit}
+  button:hover{box-shadow:0 1px 2px rgba(0,0,0,.3),0 1px 3px 1px rgba(0,0,0,.15)}
+  button.sub{background:none;color:#0b57d0;border:1px solid #747775}
+  button.sub:hover{background:#f2f2f2;box-shadow:none}
+  #msg{margin-top:12px;color:#444746}
+  .prow{display:grid;grid-template-columns:120px 1fr auto auto;gap:8px;align-items:center;margin:8px 0}
+  .prow label{display:flex;align-items:center;gap:6px;white-space:nowrap;margin:0;color:#1f1f1f}
+  .prow input{min-width:0;margin:0}
+  .prow input[type=checkbox]{width:18px;height:18px;accent-color:#0b57d0}
+  .prow .del{background:none;color:#b3261e;margin:0;padding:0 12px}
+  .prow .del:hover{background:#f2f2f2;box-shadow:none}
+  ol li{margin-bottom:6px}
+  .tokens{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+  .tokens button{margin:0;height:32px;padding:0 12px;border:1px solid #747775;border-radius:8px;background:#fff;color:#444746;font-weight:500}
+  .tokens button:hover{background:#f2f2f2;box-shadow:none}
+  .fmt-ex{background:#f0f4f9;border-radius:8px;padding:8px 12px;margin-top:8px;font-size:13px;color:#1f1f1f}
+  .hint{color:#444746;font-size:14px}
+</style>
+</head>
+<body>
+<h1>カレンダー移動時間の設定</h1>
+
+<h2>① Google側の準備（最初の1回だけ）</h2>
+<ol>
+  <li><a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank">Google Cloud Console</a> でプロジェクトを選び、<b>Google Calendar API を有効化</b>。</li>
+  <li>「OAuth 同意画面」を作る。会社の Google Workspace に属するプロジェクトなら種類は<b>内部</b>。個人アカウントで<b>外部</b>を選んだ場合は、「テストユーザー」に自分のアカウントを追加する（しないとログインが拒否される）。</li>
+  <li>「認証情報」→「OAuth クライアント ID を作成」→ 種類は<b>ウェブ アプリケーション</b>。</li>
+  <li>「承認済みのリダイレクト URI」に次の1行を貼る：<br><span class="uri" id="redirect"></span></li>
+  <li>できた<b>クライアント ID</b>（…apps.googleusercontent.com）を下に貼って保存。クライアントシークレットは使わない。</li>
+</ol>
+
+<h2>② この拡張の設定</h2>
+<label>クライアント ID<input id="clientId" placeholder="xxxxxxxx.apps.googleusercontent.com"></label>
+<br><br>
+<label>移動予定の色
+  <select id="colorId">
+    <option value="8">グラファイト（灰色・おすすめ）</option>
+    <option value="">カレンダーの既定色</option>
+    <option value="11">トマト（赤）</option>
+    <option value="4">フラミンゴ（ピンク）</option>
+    <option value="6">ミカン（オレンジ）</option>
+    <option value="5">バナナ（黄）</option>
+    <option value="2">セージ（薄い緑）</option>
+    <option value="10">バジル（緑）</option>
+    <option value="7">ピーコック（水色）</option>
+    <option value="9">ブルーベリー（青）</option>
+    <option value="1">ラベンダー（薄い紫）</option>
+    <option value="3">ブドウ（紫）</option>
+  </select>
+</label>
+<h2>移動予定のタイトルの書式</h2>
+<p class="hint">空のままなら「移動：本社 → 渋谷（電車）」の形になります。下のボタンを押すと、入力欄のカーソルの位置に差し込みが入ります。</p>
+<input id="titleFormat" placeholder="例: 【移動】{出発}→{到着}" aria-describedby="fmtEx">
+<div class="tokens" id="tokens"></div>
+<div class="fmt-ex" id="fmtEx"></div>
+
+<h2>③ よく使う場所</h2>
+<p>ここに登録した場所は、パネルの「経路」の下にボタンで出ます。住所を入れておくと、Googleマップの経路リンクが住所で引かれます。<br>
+「非公開」に印を付けた場所（自宅など）は、予定に住所も経路リンクも書きません。カレンダーを同僚に共有していても住所が見えないようにするためです。</p>
+<div id="places"></div>
+<button id="addPlace" class="sub" type="button">場所を追加</button>
+<br>
+<button id="save">保存</button>
+<button id="test" class="sub">Googleにログインして接続テスト</button>
+<div id="msg"></div>
+
+<h2>許可する権限について</h2>
+<p>ログイン時に「Googleカレンダーの予定の表示と編集」を許可します（<code>calendar.events</code>）。これは<b>自分が見られる全カレンダーの予定を読み書きできる</b>権限です。この拡張が実際に行うのは「開いた予定の読み取り」「本番の予定（パネルで入れたもの）と移動予定の作成」「本番の時刻を変えた時の移動予定の時刻の変更」「編集画面で保存した予定を探すための一覧の読み取り」「本番の変更に移動を合わせるための、1分ごとの最近更新された予定の一覧の読み取り」「この拡張が作った移動予定の一覧と削除」「カレンダーのタイムゾーンの読み取り」だけです。トークンは拡張の裏側（service worker）のメモリ領域にだけ置き、カレンダーの画面には渡しません。</p>
+<p>複数の Google アカウントでログインしている場合は、<b>カレンダーで開いているのと同じアカウント</b>でログインしてください。違うアカウントだと予定が見つからないか、別のカレンダーに移動予定が入ります。</p>
+
+<h2>使い方</h2>
+<p>Googleカレンダーで保存済みの予定をクリック → ポップアップの近くに出る <b>移動を追加</b> を押す → 前／後／前後、時間、手段、経路を選んで「登録する」。</p>
+<p>Googleの予定の編集画面では、右の列の「ゲストの権限」の下に <b>移動</b> の欄が出ます。「移動を設定する」で行き帰りを決めてから、Googleの「保存」を押すと、移動も登録されます。</p>
+<p>本番の予定もまだ無い時は、カレンダー画面の右下の <b>予定と移動を作成</b> を押す → 本番の件名・日時・場所と、前後の移動を1つの画面で入れて「登録する」。</p>
+<script src="travel.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

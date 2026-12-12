@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- 青い角丸の土台に、白いカレンダーと「出発 → 到着」の経路 -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1a73e8"/>
+  <rect x="22" y="30" width="84" height="76" rx="12" fill="#fff"/>
+  <path d="M22 42a12 12 0 0 1 12-12h60a12 12 0 0 1 12 12v8H22z" fill="#d2e3fc"/>
+  <rect x="40" y="20" width="10" height="20" rx="5" fill="#fff"/>
+  <rect x="78" y="20" width="10" height="20" rx="5" fill="#fff"/>
+  <circle cx="42" cy="78" r="8" fill="none" stroke="#1a73e8" stroke-width="6"/>
+  <path d="M52 78h22" stroke="#1a73e8" stroke-width="6" stroke-linecap="round" stroke-dasharray="6 6"/>
+  <path d="M74 66l14 12-14 12z" fill="#1a73e8" stroke="#1a73e8" stroke-width="4" stroke-linejoin="round"/>
+</svg>
