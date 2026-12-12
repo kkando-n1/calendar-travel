@@ -113,6 +113,11 @@
     if (item.to && item.direction === 'before') ev.location = locOf(item.to, item.toPlace);
     if (item.from && item.direction === 'after') ev.location = locOf(item.from, item.fromPlace);
     if (opts.colorId) ev.colorId = opts.colorId;
+    // 「ゲストも一緒」：本番のゲストを移動の予定にも招待する（会議室などの設備は除く。自分は出席にしておく）
+    if (item.withGuests) {
+      const guests = (parent.attendees || []).filter((a) => !a.resource && a.email);
+      if (guests.some((a) => !a.self)) ev.attendees = guests.map((a) => (a.self ? { email: a.email, responseStatus: 'accepted' } : { email: a.email }));
+    }
     // 本番を非公開にしていたら、移動も非公開にする（行き先と件名が共有相手に見えないように）
     if (parent.visibility === 'private' || parent.visibility === 'confidential') ev.visibility = 'private';
     return ev;

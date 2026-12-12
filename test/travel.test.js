@@ -140,4 +140,11 @@ assert.ok(!T.matchesSaved({ ...saved, summary: '別件' }, want));
 assert.ok(!T.matchesSaved({ ...saved, extendedProperties: { private: { travelApp: 'cal-travel' } } }, want));
 assert.ok(!T.matchesSaved({ ...saved, status: 'cancelled' }, want));
 
+// ゲストも一緒：本番のゲスト（会議室を除く）を移動にも招待。自分だけなら招待しない
+const withG = { ...parent, attendees: [{ email: 'me@example.com', self: true }, { email: 'a@example.com' }, { email: 'room@resource.calendar.google.com', resource: true }] };
+const evG = T.buildEvent(withG, { direction: 'before', minutes: 10, mode: '自転車', withGuests: true });
+assert.deepStrictEqual(evG.attendees, [{ email: 'me@example.com', responseStatus: 'accepted' }, { email: 'a@example.com' }]);
+assert.strictEqual(T.buildEvent(withG, { direction: 'before', minutes: 10, mode: '自転車' }).attendees, undefined);
+assert.strictEqual(T.buildEvent({ ...parent, attendees: [{ email: 'me@example.com', self: true }] }, { direction: 'before', minutes: 10, mode: '自転車', withGuests: true }).attendees, undefined, '自分しかいなければ招待しない');
+
 console.log('all tests passed');

@@ -51,6 +51,9 @@
         }
         raw = dialogIds.get(dlg)?.id;
       }
+      // Googleの小さな作成画面（「予定・タスク・不在…」の切り替えがある）は、まだ保存していない予定。
+      // 仮の番号が付いているが、APIでは引けないので「既にある予定」として扱わない
+      if (dlg.querySelector('#tabEvent')) return { quick: true, anchor: dlg };
       const d = T.decodeEventId(raw);
       if (d) return { ...d, raw, anchor: dlg };
     }
@@ -115,12 +118,19 @@
         return;
       }
     }
+    // 小さな作成画面では、画面の外のボタンを押すと Google が画面を閉じて入力が消えるので、
+    // 「移動も設定」は作成画面の中（「その他のオプション」の隣）に置く
+    if (target?.quick) {
+      fab.hidden = true;
+      ensureQuickButton(target.anchor);
+      return;
+    }
     fab.hidden = false;
     // 予定を選んでいない時は、本番の予定ごと作る入口にする
-    const label = target ? '移動を追加' : '予定と移動を作成';
+    const label = target?.quick ? '移動も設定' : target ? '移動を追加' : '予定と移動を作成';
     if (fab.textContent !== label) {
       fab.innerHTML = `${target ? ICON_DIR : ICON_ADD}<span>${label}</span>`;
-      fab.setAttribute('aria-label', target ? 'この予定に移動時間を追加' : '本番の予定と移動をまとめて登録');
+      fab.setAttribute('aria-label', target?.quick ? '入力中の予定をGoogleの編集画面で開き、移動も設定する' : target ? 'この予定に移動時間を追加' : 'Googleの編集画面で、本番の予定と移動をまとめて作る');
     }
     if (!target) {
       fab.style.cssText = 'bottom:24px;right:80px;';
@@ -136,7 +146,8 @@
   setInterval(placeFab, 400);
   fab.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (target) openPanel(target);
+    if (target?.quick) openQuickInEditor(target.anchor);
+    else if (target) openPanel(target);
     else openNew();
   });
 
@@ -192,7 +203,14 @@
     try {
       state.tz = (await send({ type: 'calendarTz' })).timeZone || undefined;
       if (state.target) {
-        const ev = await send({ type: 'getEvent', calendarId: state.target.calendarId, eventId: state.target.eventId });
+        const ev = await send({ type: 'getEvent', calendarId: state.target.calendarId, eventId: state.target.eventId }).catch((e) => {
+          if (e.code === 'HTTP_404') return null; // 小さな作成画面から来た、まだ保存していない予定
+          throw e;
+        });
+        if (!ev) {
+          state.target = null;
+          throw Object.assign(new Error(''), { quiet: true });
+        }
         const tp = ev.extendedProperties?.private;
         if (tp?.travelApp === T.APP_TAG) {
           state.isTravel = true;
@@ -203,9 +221,16 @@
         if (!state.isTravel) state.linked = (await send({ type: 'listLinked', eventId: ev.id })).items;
       }
     } catch (e) {
-      state.error = e.message;
+      if (!e.quiet) state.error = e.message;
     }
-    if (edit === state) drawEditBox();
+    if (edit !== state) return;
+    drawEditBox();
+    // 「予定と移動を作成」「移動も設定」から来た時は、移動のパネルを自動で開く（30秒以内の目印だけ）
+    const at = Number(sessionStorage.getItem(AUTO_KEY) || 0);
+    if (at && Date.now() - at < 30000 && !state.isTravel) {
+      sessionStorage.removeItem(AUTO_KEY);
+      setTimeout(() => { if (edit === state && overlay.hidden) openDeferred(); }, 600);
+    }
   }
 
   function drawEditBox() {
@@ -394,7 +419,45 @@
   }
 
   // 本番の予定ごと作る（予定を選んでいない時の入口）
-  async function openNew() {
+  // 編集画面を開いた後に、移動のパネルを自動で開くための目印（同じタブの中だけで使う）
+  const AUTO_KEY = 'calTravelAutoOpen';
+
+  const findMore = (dlg) => [...dlg.querySelectorAll('button, [role="button"]')].find((b) => /その他のオプション|More options/.test(b.innerText || b.getAttribute('aria-label') || ''));
+  function ensureQuickButton(dlg) {
+    if (dlg.querySelector('#cal-travel-quick')) return;
+    const more = findMore(dlg);
+    if (!more) return;
+    const b = document.createElement('button');
+    b.id = 'cal-travel-quick';
+    b.type = 'button';
+    b.textContent = '移動も設定';
+    b.title = '入力した内容のままGoogleの編集画面を開き、移動も設定します';
+    b.style.cssText = 'height:36px;padding:0 12px;margin-right:8px;border:none;border-radius:18px;background:none;color:#0b57d0;font:500 14px/36px "Google Sans",Roboto,"Noto Sans JP",sans-serif;cursor:pointer';
+    b.addEventListener('mouseenter', () => { b.style.background = '#0b57d014'; });
+    b.addEventListener('mouseleave', () => { b.style.background = 'none'; });
+    b.addEventListener('click', () => openQuickInEditor(dlg));
+    more.parentElement.insertBefore(b, more);
+  }
+
+  // 小さな作成画面で入れた内容を残したまま、Googleの「その他のオプション」で編集画面に移り、移動のパネルを開く
+  function openQuickInEditor(dlg) {
+    const more = findMore(dlg);
+    if (!more) return showError(new Error('Googleの「その他のオプション」が見つかりませんでした。予定を保存してから「移動を追加」を使ってください。'));
+    sessionStorage.setItem(AUTO_KEY, String(Date.now()));
+    more.click();
+  }
+
+  // 「予定と移動を作成」：Googleの新規作成の編集画面を開き、移動のパネルも開く
+  // （本番の予定は、ゲスト・Meet・会議室・説明・公開設定まで、Googleの画面のまま使える）
+  function openNew() {
+    if (document.documentElement.dataset.calTravelTest) return openNewPanel(); // テストページでは自前のパネル
+    sessionStorage.setItem(AUTO_KEY, String(Date.now()));
+    const acct = (/^\/calendar(\/[ub]\/\d+)/.exec(location.pathname) || [])[1] || '';
+    location.href = `https://calendar.google.com/calendar${acct}/r/eventedit`;
+  }
+
+  // 自前の作成パネル（今は入口から使わないが、テストページと互換のため残す）
+  async function openNewPanel() {
     showLoading('読み込み中…');
     const seq = panelSeq;
     let info, store;
@@ -483,6 +546,7 @@
       // 帰りは行きの逆（時間・手段は同じ、出発と到着を入れ替え）
       after: { minutes: prefs.before?.minutes || 30, mode: prefs.before?.mode || '電車', from: loc, to: prefs.before?.from || '' },
       memo: '',
+      withGuests: Boolean(prefs.withGuests),
     };
     if (opts.initial) Object.assign(st, structuredClone(opts.initial));
     // 本番の予定の入力（新規の時だけ使う）。初期値は次の正時から1時間
@@ -639,6 +703,12 @@
       subLine.textContent = `${isNew ? '作成済み：' : ''}${parent.summary || '（無題）'}　${hm(a)}〜${hm(b)}${parent.location ? `　${parent.location}` : ''}`;
     }
 
+    // 移動する人：自分だけ／ゲストも一緒（ゲストも一緒なら、本番のゲストを移動の予定にも招待する）
+    const guestCount = (parent?.attendees || []).filter((a) => !a.resource && !a.self).length;
+    const showGuestRow = opts.deferred || guestCount > 0;
+    const guestChips = chips(['me', 'guests'], st.withGuests ? 'guests' : 'me',
+      (v) => (v === 'me' ? '自分だけ' : opts.deferred ? 'ゲストも一緒' : `ゲストも一緒（${guestCount}人）`),
+      (v) => { st.withGuests = v === 'guests'; update(); });
     const dirChips = chips(['before', 'after', 'both'], st.dir, (d) => ({ before: '前だけ', after: '後だけ', both: '前後両方' }[d]), (v) => { st.dir = v; update(); });
     const memo = h('input', { class: 'place wide', value: st.memo, placeholder: 'メモ（任意・両方の予定に入ります）', oninput: (e) => { st.memo = e.target.value.trim(); } });
     const status = h('div', { class: 'status', 'aria-live': 'polite' });
@@ -714,7 +784,7 @@
       if (saving) return;
       if (opts.deferred) {
         const items = activeDirs().map((dir) => ({
-          direction: dir, ...st[dir], memo: st.memo,
+          direction: dir, ...st[dir], memo: st.memo, withGuests: st.withGuests,
           fromPlace: findSaved(st[dir].from), toPlace: findSaved(st[dir].to),
         }));
         opts.onDecide(items, structuredClone(st));
@@ -728,7 +798,7 @@
       cancel.disabled = true;
       status.textContent = '登録中…（終わるまで閉じられません。最長20秒ほどかかります）';
       const items = activeDirs().map((dir) => ({
-        direction: dir, ...st[dir], memo: st.memo,
+        direction: dir, ...st[dir], memo: st.memo, withGuests: st.withGuests,
         fromPlace: findSaved(st[dir].from), toPlace: findSaved(st[dir].to),
       }));
       const wasNew = !parent;
@@ -771,7 +841,7 @@
         try {
           await chrome.storage.sync.set({
             places: nextPlaces,
-            prefs: { dir: st.dir, before: { minutes: st.before.minutes, mode: st.before.mode, from: st.before.from }, after: { minutes: st.after.minutes, mode: st.after.mode, to: st.after.to } },
+            prefs: { dir: st.dir, withGuests: st.withGuests, before: { minutes: st.before.minutes, mode: st.before.mode, from: st.before.from }, after: { minutes: st.after.minutes, mode: st.after.mode, to: st.after.to } },
           });
         } catch { /* 次回の初期値が前回のままになるだけ */ }
         if (!failed.length) {
@@ -807,6 +877,8 @@
         isNew ? mainBox : subLine,
         linkedBox,
         h('div', { class: 'row' }, h('span', { class: 'lb' }, '入れる所'), dirChips),
+        showGuestRow && h('div', { class: 'row' }, h('span', { class: 'lb' }, '移動する人'), h('div', { class: 'grow' }, guestChips,
+          h('div', { class: 'note' }, 'ゲストも一緒なら、本番のゲストを移動の予定にも招待します（招待メールが届きます）。会議室は招待しません。'))),
         section('before'),
         section('after'),
         h('div', { class: 'row' }, h('span', { class: 'lb' }, 'メモ'), memo),
@@ -840,7 +912,7 @@ svg{width:20px;height:20px;fill:currentColor;flex:0 0 auto}
 .sec.main{border-top:none;padding-top:4px}
 .sec-h{font-size:14px;font-weight:500;color:#1f1f1f;margin-bottom:8px}
 .row{display:flex;gap:12px;align-items:flex-start;margin:8px 0}
-.lb{flex:0 0 56px;color:#444746;padding-top:7px;font-size:14px}
+.lb{flex:0 0 72px;white-space:nowrap;color:#444746;padding-top:7px;font-size:14px}
 .grow{flex:1;min-width:0}
 .chips{display:flex;flex-wrap:wrap;gap:8px;flex:1}
 .chip{height:32px;border:1px solid #747775;background:#fff;border-radius:8px;padding:0 12px;font-size:14px;font-weight:500;cursor:pointer;color:#444746}

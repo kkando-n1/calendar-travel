@@ -133,7 +133,9 @@ async function createTravel({ parent, items, parentCal }) {
     }
     try {
       const ev = self.CalTravel.buildEvent(parent, item, { colorId: colorId || undefined, titleFormat, parentCal: parentCal && parentCal !== 'primary' ? parentCal : undefined });
-      results.push({ direction: item.direction, ok: true, event: await api('/calendars/primary/events', { method: 'POST', body: ev }) });
+      // ゲストを招待する移動は、本番と同じように招待メールを送る
+      const path = ev.attendees?.length ? '/calendars/primary/events?sendUpdates=all' : '/calendars/primary/events';
+      results.push({ direction: item.direction, ok: true, event: await api(path, { method: 'POST', body: ev }) });
     } catch (e) {
       results.push({ direction: item.direction, ok: false, error: e.message || String(e) });
       if (e.code === 'AUTH' || e.code === 'NO_CLIENT_ID') stop = e.message;

@@ -143,5 +143,16 @@ const travel = (id, dir, s, e, over = {}) => ({ id, status: 'confirmed', summary
     await r2.ctx.runAfterSave({ key: 'n', match: { summary: 'サロン', start: '2026-12-12T06:00:00.000Z', end: '2026-12-12T07:00:00.000Z' }, clickedAt: Date.parse('2026-12-12T07:44:30Z'), items: [{ direction: 'before', minutes: 10, mode: '自転車' }] });
     assert.match(r2.store.local.travelResult.message, /見つけられませんでした/);
   }
+  // 8) ゲストも一緒：招待メールを送る形（sendUpdates=all）で作り、自分だけなら送らない
+  {
+    const { ctx, calls } = load({});
+    const p = parent({ attendees: [{ email: 'me@example.com', self: true }, { email: 'a@example.com' }] });
+    await ctx.createTravel({ parent: p, items: [{ direction: 'before', minutes: 10, mode: '自転車', withGuests: true }, { direction: 'after', minutes: 10, mode: '自転車' }] });
+    const posts = calls.filter((c) => c.method === 'POST');
+    assert.strictEqual(posts[0].query.sendUpdates, 'all');
+    assert.strictEqual(posts[0].body.attendees.length, 2);
+    assert.strictEqual(posts[1].query.sendUpdates, undefined);
+    assert.strictEqual(posts[1].body.attendees, undefined);
+  }
   console.log('background tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
